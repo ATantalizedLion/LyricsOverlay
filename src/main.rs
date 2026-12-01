@@ -37,6 +37,7 @@ mod smtc;
 mod spotify;
 mod theming;
 mod translation;
+mod updater;
 
 #[derive(Debug)]
 pub enum MessageToUI {
@@ -50,6 +51,13 @@ pub enum MessageToUI {
         track_identifier: String,
         translation: Translation,
     },
+    /// A newer release is on GitHub
+    UpdateAvailable(updater::Release),
+    /// A check the user asked for found nothing newer
+    UpToDate,
+    /// The update is downloaded and in place, restart to use it
+    UpdateInstalled,
+    UpdateFailed(String),
 }
 
 #[derive(Debug)]
@@ -62,6 +70,11 @@ pub enum MessageToRT {
     Pause,
     NextTrack,
     PreviousTrack,
+    /// `manual`: the user clicked "Check now", so report "up to date" and errors too
+    CheckForUpdate {
+        manual: bool,
+    },
+    InstallUpdate(updater::Release),
 }
 
 fn main() {

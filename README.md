@@ -12,6 +12,8 @@ It works with whatever is playing on Windows (Spotify, browsers, other media pla
 The exe isn't code signed, so on first run Windows SmartScreen may warn that it "protected your PC". Click **More info → Run anyway** to start it. 
 Each release also comes with a `.sha256` checksum file if you want to verify your download.
 
+On startup the overlay checks GitHub for a newer release. When there is one, a notice with an **Update** button appears: it downloads the new exe, checks it against the release's `.sha256` and restarts into it. You can turn the check off or check manually under Settings → Updates.
+
 If you want to compile it yourself, all you need is the rust toolchain and `cargo run`.
 
 ### Spotify (optional)

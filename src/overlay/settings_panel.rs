@@ -2,6 +2,7 @@ use egui::{Color32, RichText, Ui};
 
 use crate::MessageToRT;
 use crate::overlay::resize::handle_resize;
+use crate::overlay::update_ui::UpdateState;
 use crate::settings::{
     EasingModes, MediaControlsPosition, NowPlayingSource, ProgressBarPosition, Settings,
     TranslationDisplay, TranslationFilter,
@@ -167,6 +168,7 @@ impl super::LyricsAppUI {
                             behaviour_settings(ui, background, &mut settings);
                             translation_settings(ui, background, &mut settings);
                             self.authentication_settings(ui, background, &mut settings);
+                            self.update_settings(ui, background, accent, &mut settings);
                             advanced_settings(ui, background, &mut settings);
                         });
 
@@ -783,6 +785,63 @@ impl super::LyricsAppUI {
                             }
                         });
                 });
+            },
+        );
+    }
+}
+
+impl super::LyricsAppUI {
+    fn update_settings(
+        &mut self,
+        ui: &mut Ui,
+        background: [u8; 3],
+        accent: Color32,
+        settings: &mut Settings,
+    ) {
+        section_label(ui, background, "Updates");
+        settings_row(
+            ui,
+            background,
+            "Check on startup",
+            "Look for a newer release on GitHub each time the overlay starts",
+            |ui| {
+                ui.checkbox(&mut settings.check_for_updates, "");
+            },
+        );
+        settings_row(
+            ui,
+            background,
+            &format!("Version {}", crate::updater::CURRENT_VERSION),
+            "The version you're running",
+            |ui| {
+                let installing = matches!(self.update_state, UpdateState::Installing(_));
+                if let Some(release) = self.update_state.release().cloned() {
+                    if ui
+                        .add_enabled(
+                            !installing,
+                            egui::Button::new(
+                                RichText::new(format!("Update to v{}", release.version))
+                                    .color(accent),
+                            ),
+                        )
+                        .on_hover_text("Download, verify and restart into the new version")
+                        .clicked()
+                    {
+                        self.start_update();
+                    }
+                } else if ui.button("Check now").clicked() {
+                    self.update_status = Some("Checking…".into());
+                    let _ = self
+                        .tx
+                        .try_send(MessageToRT::CheckForUpdate { manual: true });
+                }
+                if let Some(status) = &self.update_status {
+                    ui.label(
+                        RichText::new(status)
+                            .size(11.0)
+                            .color(super::readable_gray(background, 130)),
+                    );
+                }
             },
         );
     }

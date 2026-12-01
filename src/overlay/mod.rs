@@ -19,12 +19,14 @@ use crate::{
     translation::TranslationRequest,
 };
 use colors::{is_light, readable_gray, text_on, theme_accent, theme_visuals};
+use update_ui::{UPDATE_NOTICE_HEIGHT, UpdateState};
 
 mod colors;
 mod lyrics_ui;
 mod media_controls_ui;
 mod resize;
 mod settings_panel;
+mod update_ui;
 
 pub struct LyricsAppUI {
     /// Are we currently authenticated with spotify
@@ -78,6 +80,13 @@ pub struct LyricsAppUI {
     /// Last window (position, size) observed from `egui`, updated every frame
     /// regardless of the save throttle - `on_exit` flushes whatever's here last.
     last_known_window_rect: Option<([f32; 2], [f32; 2])>,
+
+    /// Self-update progress, see `update_ui`
+    update_state: UpdateState,
+    /// Result of the last "Check now" in settings, shown next to the button
+    update_status: Option<String>,
+    /// An update was installed: start the new exe once this one has closed
+    restart_on_exit: bool,
 }
 
 impl LyricsAppUI {
@@ -109,6 +118,9 @@ impl LyricsAppUI {
             theme_name_input: String::new(),
             last_window_save: Instant::now(),
             last_known_window_rect: None,
+            update_state: UpdateState::Idle,
+            update_status: None,
+            restart_on_exit: false,
         }
     }
 
@@ -168,6 +180,27 @@ impl LyricsAppUI {
                     trace!("Not currently playing: {reason}");
                     self.currently_playing = None;
                     self.current_song_with_lyrics = None;
+                }
+                MessageToUI::UpdateAvailable(release) => {
+                    self.update_status = Some(format!("v{} is available", release.version));
+                    // Don't knock the notice back out of "Installing" on a repeat check
+                    if !matches!(self.update_state, UpdateState::Installing(_)) {
+                        self.update_state = UpdateState::Available(release);
+                    }
+                }
+                MessageToUI::UpToDate => {
+                    self.update_status = Some("You're on the latest version".into());
+                }
+                MessageToUI::UpdateInstalled => {
+                    self.restart_on_exit = true;
+                }
+                MessageToUI::UpdateFailed(err) => {
+                    if let UpdateState::Installing(release) = std::mem::take(&mut self.update_state)
+                    {
+                        self.update_state = UpdateState::Available(release);
+                    }
+                    self.update_status = Some("Update failed".into());
+                    self.show_error(format!("Update failed: {err}"));
                 }
                 MessageToUI::RateLimitsExceeded => {
                     self.show_error("Rate limits exceeded!".to_string());
@@ -242,8 +275,13 @@ impl LyricsAppUI {
 
         let background = self.settings_cache.background_color;
         let max_width = (full_width - 40.0).min(360.0);
+        let bottom_offset = if self.update_notice_visible() {
+            -14.0 - UPDATE_NOTICE_HEIGHT
+        } else {
+            -14.0
+        };
         egui::Area::new("error_toast".into())
-            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -14.0))
+            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, bottom_offset))
             .show(ctx, |ui| {
                 ui.set_max_width(max_width);
                 egui::Frame::new()
@@ -428,6 +466,10 @@ impl eframe::App for LyricsAppUI {
         self.persist_window_geometry(ctx);
 
         self.message_loop();
+        if self.restart_on_exit {
+            // `on_exit` starts the new version once this one has shut down
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
 
         self.refresh_translation_on_settings_change();
 
@@ -458,6 +500,7 @@ impl eframe::App for LyricsAppUI {
 
         self.media_controls_ui(ctx);
 
+        self.draw_update_notice(ctx, full_width);
         self.draw_error_toast(ctx, full_width);
     }
 
@@ -473,6 +516,9 @@ impl eframe::App for LyricsAppUI {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.flush_window_geometry(true);
+        if self.restart_on_exit {
+            crate::updater::relaunch();
+        }
     }
 }
 
