@@ -8,6 +8,7 @@ use tokio::sync::mpsc;
 
 use tracing::error;
 use tracing::info;
+use tracing::warn;
 use tracing::{debug, trace};
 
 use crate::MessageToRT;
@@ -25,6 +26,7 @@ use crate::spotify::auth::SpotifyAuthClient;
 use crate::spotify::auth::SpotifyClientAuthError;
 use crate::translation::TranslationError;
 use crate::translation::Translator;
+use crate::updater;
 
 use thiserror::Error;
 
@@ -184,6 +186,15 @@ pub async fn start_runtime(
         tokio::spawn(poller.run(tx_to_ui.clone()));
     }
 
+    tokio::spawn(updater::cleanup_old_exe());
+    // Debug builds are run from `cargo run`, nothing to update there
+    if cfg!(not(debug_assertions)) && settings.read().await.check_for_updates {
+        tx_to_rt
+            .send(MessageToRT::CheckForUpdate { manual: false })
+            .await
+            .unwrap();
+    }
+
     if settings.read().await.auto_auth
         && !settings.read().await.client_id.is_empty()
         && !settings.read().await.client_secret.is_empty()
@@ -221,6 +232,8 @@ pub async fn start_runtime(
                 MessageToRT::PreviousTrack => {
                     dispatch_playback(PlaybackAction::Previous, smtc, spotify, settings).await
                 }
+                MessageToRT::CheckForUpdate { manual } => Ok(check_for_update(manual).await),
+                MessageToRT::InstallUpdate(release) => Ok(install_update(&release).await),
             };
 
             match res {
@@ -250,6 +263,30 @@ fn no_smtc_error() -> Messages {
     Messages::to_ui(MessageToUI::DisplayError(
         "Windows media controls unavailable".to_owned(),
     ))
+}
+
+async fn check_for_update(manual: bool) -> Messages {
+    match updater::check().await {
+        Ok(Some(release)) => Messages::to_ui(MessageToUI::UpdateAvailable(release)),
+        Ok(None) if manual => Messages::to_ui(MessageToUI::UpToDate),
+        Ok(None) => Messages::none(),
+        // A failed background check (offline, rate limited) isn't worth an error toast
+        Err(e) if manual => Messages::to_ui(MessageToUI::UpdateFailed(e.to_string())),
+        Err(e) => {
+            warn!("Update check failed: {e}");
+            Messages::none()
+        }
+    }
+}
+
+async fn install_update(release: &updater::Release) -> Messages {
+    match updater::install(release).await {
+        Ok(()) => Messages::to_ui(MessageToUI::UpdateInstalled),
+        Err(e) => {
+            error!("Update failed: {e}");
+            Messages::to_ui(MessageToUI::UpdateFailed(e.to_string()))
+        }
+    }
 }
 
 async fn authenticate(

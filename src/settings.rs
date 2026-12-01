@@ -99,6 +99,8 @@ pub struct Settings {
     pub translation_languages: Vec<String>,
     /// How translated lines are shown
     pub translation_display: TranslationDisplay,
+    /// Check GitHub for a newer release on startup
+    pub check_for_updates: bool,
 }
 
 impl Default for Settings {
@@ -144,6 +146,7 @@ impl Default for Settings {
             translation_filter: TranslationFilter::AllExcept,
             translation_languages: vec![],
             translation_display: TranslationDisplay::BelowOriginal,
+            check_for_updates: true,
         }
     }
 }
