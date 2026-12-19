@@ -885,7 +885,7 @@ fn advanced_settings(ui: &mut Ui, background: [u8; 3], settings: &mut Settings) 
                 }
             },
         );
-        settings_row(ui, background, "Log level", "Log level, what more can I say", |ui| {
+        settings_row(ui, background, "Log level", "How much goes into the log files. Applies after a restart", |ui| {
             egui::ComboBox::from_id_salt("log_level")
                 .selected_text(settings.log_level.as_str())
                 .show_ui(ui, |ui| {
@@ -921,14 +921,16 @@ fn reset_defaults(ui: &mut Ui, background: [u8; 3], settings: &mut Settings) {
             .clicked();
 
         if clicked && armed {
-            // Preserve credentials when resetting display/behaviour settings
-            let client_id = settings.client_id.clone();
-            let client_secret = settings.client_secret.clone();
-            let sp_dc = settings.sp_dc.clone();
+            // Preserve credentials and the Spotify session when resetting
+            // display/behaviour settings
+            let old = settings.clone();
             settings.reset();
-            settings.client_id = client_id;
-            settings.client_secret = client_secret;
-            settings.sp_dc = sp_dc;
+            settings.client_id = old.client_id;
+            settings.client_secret = old.client_secret;
+            settings.sp_dc = old.sp_dc;
+            settings.refresh_token = old.refresh_token;
+            settings.access_token = old.access_token;
+            settings.expiry_time_as_unix = old.expiry_time_as_unix;
             ui.data_mut(|d| d.remove::<f64>(armed_id));
         } else if clicked {
             ui.data_mut(|d| d.insert_temp(armed_id, now));

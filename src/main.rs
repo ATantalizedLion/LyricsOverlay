@@ -81,11 +81,18 @@ fn main() {
     let mut path_messages = paths::init();
 
     // Generate config file if no config is found
-    let config_created = !exists(paths::config_file()).unwrap();
+    // (best effort: without one, the defaults are used and saved on the first change)
+    let config_created = !exists(paths::config_file()).unwrap_or(true);
     if config_created {
-        let str = toml::ser::to_string_pretty(&Settings::default()).unwrap();
-        let mut output = File::create(paths::config_file()).unwrap();
-        write!(output, "{str}").unwrap();
+        let written = toml::ser::to_string_pretty(&Settings::default())
+            .map_err(|e| e.to_string())
+            .and_then(|str| {
+                let mut output = File::create(paths::config_file()).map_err(|e| e.to_string())?;
+                write!(output, "{str}").map_err(|e| e.to_string())
+            });
+        if let Err(e) = written {
+            path_messages.push(format!("Failed to create config.toml: {e}"));
+        }
     }
 
     path_messages.extend(theming::ensure_themes_dir());
@@ -101,15 +108,32 @@ fn main() {
     let rw_settings = Arc::new(TokioRwLock::new(settings));
     let settings_read = rw_settings.blocking_read();
     // Logging
-    let file_appender = rolling::daily(paths::logs_dir(), "app.log");
-    let (non_blocking, _writer_guard) = non_blocking(file_appender);
-    let filter = EnvFilter::try_new(&settings_read.log_level).unwrap();
-    let subscriber = tracing_subscriber::FmtSubscriber::builder()
-        .with_env_filter(filter)
-        .with_writer(non_blocking)
-        .with_ansi(false)
-        .finish();
-    let _subscriber_guard = tracing::subscriber::set_global_default(subscriber);
+    // One file per day, keeping the last two weeks
+    let file_appender = rolling::RollingFileAppender::builder()
+        .rotation(rolling::Rotation::DAILY)
+        .filename_prefix("app.log")
+        .max_log_files(14)
+        .build(paths::logs_dir());
+    // The guard is kept alive until the end of main, it flushes the log on drop
+    let _writer_guard = match file_appender {
+        Ok(file_appender) => {
+            let (non_blocking, guard) = non_blocking(file_appender);
+            let filter = EnvFilter::try_new(&settings_read.log_level)
+                .unwrap_or_else(|_| EnvFilter::new("info"));
+            let subscriber = tracing_subscriber::FmtSubscriber::builder()
+                .with_env_filter(filter)
+                .with_writer(non_blocking)
+                .with_ansi(false)
+                .finish();
+            let _subscriber_guard = tracing::subscriber::set_global_default(subscriber);
+            Some(guard)
+        }
+        // Run without a log rather than not at all
+        Err(e) => {
+            println!("Logging disabled, couldn't open the log folder: {e}");
+            None
+        }
+    };
     info!("Logging initialized with {}", &settings_read.log_level);
     info!("Data folder: {:?}", paths::data_dir());
     for message in path_messages {
@@ -130,7 +154,7 @@ fn main() {
         let to_rt_clone = to_rt.clone();
         move || {
             tokio::runtime::Runtime::new()
-                .unwrap()
+                .expect("failed to start the tokio runtime")
                 .block_on(async move {
                     start_runtime(to_ui, to_rt_clone, rt_rx, arc_settings.clone()).await;
                 });

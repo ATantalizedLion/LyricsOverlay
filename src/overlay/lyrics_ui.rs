@@ -58,7 +58,12 @@ impl LyricsAppUI {
         let current_ms = self.current_playback_ms();
         let synced_lyrics = &song.lyrics.synced_lyrics;
         let song_end_ms = (song.duration_sec * 1000.) as i64;
-        let song_progress = current_ms as f32 / song_end_ms as f32;
+        // No duration known (some apps don't report one): no progress to show
+        let song_progress = if song_end_ms > 0 {
+            current_ms as f32 / song_end_ms as f32
+        } else {
+            0.0
+        };
 
         let position = song
             .lyrics

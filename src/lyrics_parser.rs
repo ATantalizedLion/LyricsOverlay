@@ -108,6 +108,7 @@ impl SongLyrics {
 
 pub fn parse_lrc(content: &str, strip_empty_lines: bool) -> SongLyrics {
     let mut lines: Vec<LyricLine> = Vec::new();
+    let mut repeated_lines = false;
 
     for raw in content.lines() {
         let raw = raw.trim();
@@ -115,32 +116,42 @@ pub fn parse_lrc(content: &str, strip_empty_lines: bool) -> SongLyrics {
             continue;
         }
 
-        // Match [mm:ss.xx] or [mm:ss:xx] timestamps
+        // Match [mm:ss.xx] or [mm:ss:xx] timestamps. A line repeated in the song can
+        // carry several: `[00:12.00][01:15.00]text` is that text at both times.
         let mut rest = raw;
+        let mut times: Vec<usize> = Vec::new();
         while rest.starts_with('[') {
-            if let Some(close) = rest.find(']') {
-                let tag = &rest[1..close];
-                rest = rest[close + 1..].trim();
-
-                if let Some(ms) = parse_time_tag_to_ms(tag) {
-                    let (text, segments) = parse_inline_segments(rest, ms);
-                    if strip_empty_lines && text.is_empty() {
-                        break;
-                    }
-                    lines.push(LyricLine {
-                        time_ms: ms,
-                        text,
-                        segments,
-                    });
-                    break;
-                }
+            let Some(close) = rest.find(']') else {
+                break;
+            };
+            match parse_time_tag_to_ms(&rest[1..close]) {
+                Some(ms) => times.push(ms),
+                // Text that merely starts with a bracket, like `[Chorus]`
+                None if !times.is_empty() => break,
                 // Otherwise it's a metadata tag, skip
-            } else {
+                None => {}
+            }
+            rest = rest[close + 1..].trim();
+        }
+
+        repeated_lines |= times.len() > 1;
+        for ms in times {
+            let (text, segments) = parse_inline_segments(rest, ms);
+            if strip_empty_lines && text.is_empty() {
                 break;
             }
+            lines.push(LyricLine {
+                time_ms: ms,
+                text,
+                segments,
+            });
         }
     }
 
+    if repeated_lines {
+        // Their later occurrences were appended out of order
+        lines.sort_by_key(|line| line.time_ms);
+    }
     fill_open_segment_ends(&mut lines);
 
     SongLyrics {
@@ -292,6 +303,27 @@ mod tests {
 
         assert!(lines[2].segments.is_empty());
         assert_eq!(lines[2].text, "plain line");
+    }
+
+    #[test]
+    fn several_timestamps_repeat_the_line() {
+        let parsed = parse_lrc("[00:10.00][00:30.00]chorus\n[00:20.00]verse", false);
+        let lines: Vec<(usize, &str)> = parsed
+            .synced_lyrics
+            .iter()
+            .map(|l| (l.time_ms, l.text.as_str()))
+            .collect();
+        assert_eq!(
+            lines,
+            vec![(10_000, "chorus"), (20_000, "verse"), (30_000, "chorus")]
+        );
+    }
+
+    #[test]
+    fn bracketed_text_after_the_timestamp_stays_text() {
+        let parsed = parse_lrc("[ar:Someone]\n[00:01.00][Chorus] la la", false);
+        assert_eq!(parsed.synced_lyrics.len(), 1);
+        assert_eq!(parsed.synced_lyrics[0].text, "[Chorus] la la");
     }
 
     #[test]

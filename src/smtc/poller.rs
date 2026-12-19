@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use tokio::sync::RwLock as TokioRwLock;
 use tokio::sync::mpsc;
@@ -19,6 +20,10 @@ use super::SmtcClient;
 /// active SMTC session looks like Spotify - cross-references Spotify's Web API to resolve
 /// a track id, unlocking Spotify's own (richer) lyrics as a bonus on top of the universal
 /// `LRCLib` fallback.
+/// Least time between calls to Spotify's API, however fast Windows is polled: Spotify
+/// rate-limits, and the position is extrapolated between readings anyway.
+const SPOTIFY_MIN_INTERVAL: Duration = Duration::from_secs(2);
+
 pub struct SmtcPoller {
     smtc: Arc<SmtcClient>,
     spotify: Arc<SpotifyClient>,
@@ -30,6 +35,11 @@ pub struct SmtcPoller {
     /// what's playing, for the recorder. `None` for other apps, and for playback on
     /// another device seen only through Spotify's API.
     local_spotify_reading: Option<NowPlaying>,
+    /// Last now-playing reading from Spotify's API and when it was taken, reused for
+    /// `SPOTIFY_MIN_INTERVAL`.
+    spotify_reading: Option<(Instant, Option<NowPlaying>)>,
+    /// When the Spotify track id cross-reference was last attempted
+    last_resolve_attempt: Option<Instant>,
 }
 
 impl SmtcPoller {
@@ -46,15 +56,23 @@ impl SmtcPoller {
             last_track_key: None,
             resolved_spotify_id: None,
             local_spotify_reading: None,
+            spotify_reading: None,
+            last_resolve_attempt: None,
         }
     }
 
     pub async fn run(mut self, tx_ui: mpsc::Sender<MessageToUI>) {
-        let mut interval = tokio::time::interval(tokio::time::Duration::from_millis(
-            self.settings.read().await.smtc_poll_interval_ms,
-        ));
+        let mut interval_ms = self.settings.read().await.smtc_poll_interval_ms.max(100);
+        let mut interval = tokio::time::interval(Duration::from_millis(interval_ms));
         loop {
             interval.tick().await;
+            // Follow the setting when it's changed while running
+            let wanted_ms = self.settings.read().await.smtc_poll_interval_ms.max(100);
+            if wanted_ms != interval_ms {
+                interval_ms = wanted_ms;
+                interval = tokio::time::interval(Duration::from_millis(interval_ms));
+                interval.tick().await; // the first tick completes immediately
+            }
             self.local_spotify_reading = None;
             let msg = self.poll().await;
             if self.local_spotify_reading.is_none()
@@ -75,7 +93,7 @@ impl SmtcPoller {
         let preference = self.settings.read().await.now_playing_source;
 
         if preference == NowPlayingSource::PreferSpotify
-            && let Ok(now_playing) = self.spotify.get_now_playing().await
+            && let Some(now_playing) = self.spotify_now_playing().await
         {
             // A Spotify-sourced reading needs none of SMTC's own cross-reference state -
             // it already carries a real spotify_id straight from the API.
@@ -104,6 +122,7 @@ impl SmtcPoller {
         if self.last_track_key.as_ref() != Some(&track_key) {
             self.last_track_key = Some(track_key);
             self.resolved_spotify_id = None;
+            self.last_resolve_attempt = None;
         }
 
         let looks_like_spotify = self
@@ -111,7 +130,13 @@ impl SmtcPoller {
             .current_source_app_id()
             .is_some_and(|id| id.to_lowercase().contains("spotify"));
 
-        if self.resolved_spotify_id.is_none() && looks_like_spotify {
+        if self.resolved_spotify_id.is_none()
+            && looks_like_spotify
+            && self
+                .last_resolve_attempt
+                .is_none_or(|at| at.elapsed() >= SPOTIFY_MIN_INTERVAL)
+        {
+            self.last_resolve_attempt = Some(Instant::now());
             self.resolved_spotify_id = self.try_resolve_spotify_id(&now_playing).await;
         }
 
@@ -143,11 +168,25 @@ impl SmtcPoller {
     /// Called only when SMTC has no local session and the preference is `PreferSmtc`.
     /// Already carries a resolved `spotify_id`, so no cross-reference step is needed here,
     /// unlike the SMTC bonus-lyrics path above.
-    async fn poll_spotify_fallback(&self) -> MessageToUI {
-        if let Ok(now_playing) = self.spotify.get_now_playing().await {
+    async fn poll_spotify_fallback(&mut self) -> MessageToUI {
+        if let Some(now_playing) = self.spotify_now_playing().await {
             return MessageToUI::CurrentlyPlaying(now_playing);
         }
         MessageToUI::NotCurrentlyPlaying("Nothing playing".to_owned())
+    }
+
+    /// Spotify's own now-playing reading, asked for at most once per
+    /// `SPOTIFY_MIN_INTERVAL`. In between, the last reading is returned again: it carries
+    /// the time it was measured at, so the position extrapolated from it stays right.
+    async fn spotify_now_playing(&mut self) -> Option<NowPlaying> {
+        if let Some((at, reading)) = &self.spotify_reading
+            && at.elapsed() < SPOTIFY_MIN_INTERVAL
+        {
+            return reading.clone();
+        }
+        let reading = self.spotify.get_now_playing().await.ok();
+        self.spotify_reading = Some((Instant::now(), reading.clone()));
+        reading
     }
 
     /// Best-effort: silently gives up (falls back to `None`, i.e. LRCLib-only) on any

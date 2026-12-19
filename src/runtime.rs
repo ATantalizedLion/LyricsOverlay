@@ -142,7 +142,8 @@ impl Messages {
     }
     pub async fn send(self, tx_to_ui: mpsc::Sender<MessageToUI>) {
         if let Some(message_ui) = self.to_ui {
-            tx_to_ui.send(message_ui).await.unwrap();
+            // Fails only when the UI is gone, i.e. the app is closing
+            let _ = tx_to_ui.send(message_ui).await;
         }
     }
 }
@@ -161,6 +162,10 @@ pub async fn start_runtime(
         auth_lock.retreive_token_handle().clone()
     };
     let spotify_client = Arc::new(SpotifyClient::new(token_handle));
+    tokio::spawn(keep_spotify_token_fresh(
+        spotify_auth_client.clone(),
+        tx_to_ui.clone(),
+    ));
     let lyrics_fetcher = Arc::new(LyricsFetcher::new(settings.clone()));
     let translator = Arc::new(Translator::new(settings.clone()));
 
@@ -171,12 +176,11 @@ pub async fn start_runtime(
         Ok(client) => Some(Arc::new(client)),
         Err(e) => {
             error!("Failed to initialize Windows media controls: {e}");
-            tx_to_ui
+            let _ = tx_to_ui
                 .send(MessageToUI::DisplayError(format!(
                     "Failed to access Windows media controls: {e}"
                 )))
-                .await
-                .unwrap();
+                .await;
             None
         }
     };
@@ -189,17 +193,16 @@ pub async fn start_runtime(
     tokio::spawn(updater::cleanup_old_exe());
     // Debug builds are run from `cargo run`, nothing to update there
     if cfg!(not(debug_assertions)) && settings.read().await.check_for_updates {
-        tx_to_rt
+        let _ = tx_to_rt
             .send(MessageToRT::CheckForUpdate { manual: false })
-            .await
-            .unwrap();
+            .await;
     }
 
     if settings.read().await.auto_auth
         && !settings.read().await.client_id.is_empty()
         && !settings.read().await.client_secret.is_empty()
     {
-        tx_to_rt.send(MessageToRT::Authenticate).await.unwrap();
+        let _ = tx_to_rt.send(MessageToRT::Authenticate).await;
     }
 
     while let Some(msg) = rx.recv().await {
@@ -241,15 +244,49 @@ pub async fn start_runtime(
                     msg.send(tx_ui).await;
                 }
                 Err(x) => {
-                    tx_ui
-                        .send(MessageToUI::DisplayError(format!("{x:?}")))
-                        .await
-                        .unwrap();
+                    let _ = tx_ui
+                        .send(MessageToUI::DisplayError(x.to_string()))
+                        .await;
                 }
             }
         });
     }
     trace!("Reached end of runtime");
+}
+
+/// Spotify's access tokens last an hour: refreshes ours shortly before it runs out, so
+/// the Spotify source, lyrics lookup and controls keep working in a long session.
+async fn keep_spotify_token_fresh(
+    auth: Arc<TokioMutex<SpotifyAuthClient>>,
+    tx_ui: mpsc::Sender<MessageToUI>,
+) {
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+    loop {
+        interval.tick().await;
+        // Busy means a login is in progress, which ends with a fresh token anyway
+        let Ok(client) = auth.try_lock() else {
+            continue;
+        };
+        let result = client.refresh_if_expiring().await;
+        drop(client);
+        match result {
+            Ok(_) => {}
+            // Spotify itself said no (access revoked, app deleted) or there's nothing to
+            // refresh with: only connecting again fixes that.
+            Err(
+                e @ (SpotifyClientAuthError::TokenRequest(
+                    oauth2::RequestTokenError::ServerResponse(_),
+                )
+                | SpotifyClientAuthError::MissingRefreshToken),
+            ) => {
+                warn!("Spotify token can't be refreshed: {e}");
+                let _ = tx_ui
+                    .send(MessageToUI::AuthenticationStateUpdate(false))
+                    .await;
+            }
+            Err(e) => warn!("Couldn't refresh Spotify token, will retry: {e}"),
+        }
+    }
 }
 
 fn smtc_result(result: Result<(), SmtcError>) -> Result<Messages, RuntimeError> {

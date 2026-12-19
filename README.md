@@ -17,8 +17,10 @@ On startup the overlay checks GitHub for a newer release. When there is one, a n
 If you want to compile it yourself, all you need is the rust toolchain and `cargo run`.
 
 ### Spotify (optional)
-Connecting Spotify adds Spotify's own lyrics as an extra source, and lets the overlay follow Spotify Connect playback on other devices. 
-Create an app in the [Spotify developer dashboard](https://developer.spotify.com/dashboard), then add its client id and secret in the settings. After pressing connect, your default browser will open to allow this app to access your currently playing information.
+Connecting Spotify lets the overlay follow and control Spotify Connect playback on other devices. 
+Create an app in the [Spotify developer dashboard](https://developer.spotify.com/dashboard) with `http://127.0.0.1:8123/callback` as its redirect URI, then add its client id and secret in the settings. After pressing connect, your default browser will open to allow this app to access your currently playing information.
+
+Spotify's own lyrics as an extra source additionally need the `sp_dc` cookie of a logged-in open.spotify.com session (Settings → sp_dc cookie). This uses an unofficial Spotify endpoint, so it can stop working at any time; without it, lyrics come from [LRCLIB](https://lrclib.net).
 
 ### Translation
 Lyrics can be translated automatically into a language of your choice (Settings → Translation), either shown below each line or replacing it. 

@@ -115,7 +115,7 @@ impl Default for Settings {
             access_token: None,
             expiry_time_as_unix: None,
             auto_auth: true,
-            log_level: "debug".into(),
+            log_level: "info".into(),
             opacity: 0.7,
             font_size: 26.0,
             line_spacing: 42.0,

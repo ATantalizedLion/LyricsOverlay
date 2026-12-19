@@ -79,7 +79,10 @@ struct Track {
 }
 impl Track {
     fn get_artist(&self) -> String {
-        self.artists.first().unwrap().name.clone()
+        self.artists
+            .first()
+            .map(|artist| artist.name.clone())
+            .unwrap_or_default()
     }
     fn get_album(&self) -> String {
         self.album.name.clone()
@@ -253,8 +256,12 @@ impl SpotifyClient {
         }
 
         match status {
-            204 => Ok(()),
+            // Documented as 204, but in practice Spotify answers some commands (next and
+            // previous in particular) with 200 or 202: any 2xx means it was accepted.
+            200..=299 => Ok(()),
             401 => Err(SpotifyClientTrackError::TokenError),
+            // "No active device": Spotify has nothing to control right now
+            404 => Err(SpotifyClientTrackError::NoContentResponse),
             429 => Err(SpotifyClientTrackError::RateLimitsExceeded),
             _ => Err(SpotifyClientTrackError::BadRequest),
         }

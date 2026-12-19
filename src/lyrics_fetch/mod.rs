@@ -31,6 +31,8 @@ mod spotify;
 pub struct LyricsFetcher {
     client: reqwest::Client,
     settings: Arc<TokioRwLock<Settings>>,
+    /// Spotify web player token for the lyrics endpoint, reused until it expires
+    sp_token: tokio::sync::Mutex<Option<spotify::SpToken>>,
 }
 
 #[derive(Error, Debug)]
@@ -113,7 +115,9 @@ impl LyricsRequestInfo {
     fn identifier_prefix(&self) -> String {
         format!(
             "{}-{} ({}) ",
-            self.artist_name, self.track_name, self.album_name
+            file_name_safe(&self.artist_name),
+            file_name_safe(&self.track_name),
+            file_name_safe(&self.album_name)
         )
     }
 
@@ -154,6 +158,22 @@ impl LyricsRequestInfo {
     }
 }
 
+/// Makes one part of a cache folder name safe to use as such. Track metadata comes from
+/// whatever app is playing (for a browser tab: from the web page), so it can hold
+/// characters Windows doesn't allow in file names, or path separators and `..` that
+/// would otherwise put the entry somewhere else entirely.
+fn file_name_safe(part: &str) -> String {
+    const MAX_CHARS: usize = 80;
+    part.chars()
+        .map(|c| match c {
+            '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .take(MAX_CHARS)
+        .collect()
+}
+
 impl LyricsFetcher {
     pub fn new(settings: Arc<TokioRwLock<Settings>>) -> Self {
         Self {
@@ -164,6 +184,7 @@ impl LyricsFetcher {
                     .unwrap()
             },
             settings,
+            sp_token: tokio::sync::Mutex::new(None),
         }
     }
 
@@ -187,8 +208,12 @@ impl LyricsFetcher {
             }
         }
 
-        // Try Spotify first
-        if let Some(ref spotify_id) = req.spotify_id {
+        // Try Spotify first. Its lyrics need the sp_dc cookie, having a track id alone
+        // (from being connected) isn't enough.
+        let has_sp_dc = !self.settings.read().await.sp_dc.trim().is_empty();
+        if let Some(ref spotify_id) = req.spotify_id
+            && has_sp_dc
+        {
             match self.request_track_spotify(spotify_id).await {
                 Ok(parsed) => {
                     debug!("Succesfully retreived parsed spotify lyrics");
@@ -264,5 +289,40 @@ impl LyricsFetcher {
                 req,
             ),
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(artist: &str, track: &str, album: &str) -> LyricsRequestInfo {
+        LyricsRequestInfo {
+            spotify_id: None,
+            duration_sec: 200.5,
+            track_name: track.into(),
+            artist_name: artist.into(),
+            album_name: album.into(),
+        }
+    }
+
+    #[test]
+    fn cache_folder_names_are_valid_on_windows() {
+        let id = request("AC/DC", "Who Made Who?", "Live: \"1991\" <2>|*").get_track_identifier();
+        assert_eq!(id, "AC_DC-Who Made Who_ (Live_ _1991_ _2___) 200.5s");
+    }
+
+    #[test]
+    fn cache_folder_stays_inside_cache_root() {
+        let root = Path::new("cache");
+        let dir = request("..\\..\\evil", "../../x", "a").cache_dir(root);
+        assert_eq!(dir.parent(), Some(root));
+        assert_eq!(dir.components().count(), 2);
+    }
+
+    #[test]
+    fn ordinary_names_are_unchanged() {
+        let id = request("Sigur Rós", "Hoppípolla (Live)", "Takk...").get_track_identifier();
+        assert_eq!(id, "Sigur Rós-Hoppípolla (Live) (Takk...) 200.5s");
     }
 }

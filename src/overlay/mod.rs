@@ -145,16 +145,18 @@ impl LyricsAppUI {
                         .is_some_and(|s| s.is_same_track(&data));
 
                     self.time_of_last_req = data.measured_at;
-                    self.currently_playing = Some(data);
 
                     if !same_track {
-                        self.tx
-                            .try_send(MessageToRT::GetLyrics(LyricsRequestInfo::from_now_playing(
-                                self.currently_playing.as_ref().unwrap(),
-                            )))
-                            .unwrap();
+                        let request = LyricsRequestInfo::from_now_playing(&data);
                         self.line_top_offsets.clear();
+                        if self.tx.try_send(MessageToRT::GetLyrics(request)).is_err() {
+                            // The runtime is swamped: forget the track, so the next
+                            // reading counts as a track change and asks again
+                            self.currently_playing = None;
+                            continue;
+                        }
                     }
+                    self.currently_playing = Some(data);
                 }
                 MessageToUI::DisplayError(err) => self.show_error(err),
                 MessageToUI::GotLyrics(song) => {
@@ -438,9 +440,35 @@ impl LyricsAppUI {
     }
 }
 
+impl LyricsAppUI {
+    /// Draws every frame while something on screen is moving, and otherwise only often
+    /// enough to pick up messages from the runtime (a new track, playback resuming), so
+    /// an idle or paused overlay doesn't keep the GPU busy at the monitor's refresh rate.
+    fn schedule_repaint(&self, ctx: &egui::Context) {
+        const IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+
+        let playing = self
+            .currently_playing
+            .as_ref()
+            .is_some_and(|playing| playing.is_playing);
+        // Hovering covers dragging and resizing, which the layout smoothing animates
+        let hovered = ctx.input(|i| i.pointer.hover_pos()).is_some();
+        let animating = playing
+            || hovered
+            || self.settings_open
+            || self.error_string.is_some()
+            || matches!(self.update_state, UpdateState::Installing(_));
+        if animating {
+            ctx.request_repaint();
+        } else {
+            ctx.request_repaint_after(IDLE_INTERVAL);
+        }
+    }
+}
+
 impl eframe::App for LyricsAppUI {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        ctx.request_repaint();
+        self.schedule_repaint(ctx);
 
         let accent = theme_accent(&self.settings_cache);
         ctx.set_visuals(egui::Visuals {
