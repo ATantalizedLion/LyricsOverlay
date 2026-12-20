@@ -35,6 +35,20 @@ struct SpotifyLyricsLine {
     words: String,
 }
 
+/// A Spotify web player access token, see `LyricsFetcher::sp_token`.
+pub(super) struct SpToken {
+    token: String,
+    expires_at_ms: u64,
+    /// The cookie it was issued for, so changing the cookie in settings gets a new token
+    sp_dc: String,
+}
+
+fn unix_time_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
 impl LyricsFetcher {
     #[allow(clippy::cast_possible_truncation)]
     async fn get_secret_key(
@@ -45,9 +59,10 @@ impl LyricsFetcher {
         let obj = resp
             .as_object()
             .ok_or(LyricsFetcherErr::SongLyricsNotFound())?;
+        // The newest version is the highest number; as text, "100" would sort before "99"
         let (version, secret_raw) = obj
             .iter()
-            .next_back()
+            .max_by_key(|(version, _)| version.parse::<u64>().unwrap_or(0))
             .ok_or(LyricsFetcherErr::SongLyricsNotFound())?;
         let arr = secret_raw
             .as_array()
@@ -80,10 +95,9 @@ impl LyricsFetcher {
     async fn get_sp_token(
         client: &reqwest::Client,
         sp_dc: &str,
-    ) -> Result<String, LyricsFetcherErr> {
+    ) -> Result<SpToken, LyricsFetcherErr> {
         debug!("Fetching server time from {SERVER_TIME_URL}");
         let time_resp: serde_json::Value = client.get(SERVER_TIME_URL).send().await?.json().await?;
-        debug!("Server time response: {:?}", time_resp);
 
         let server_time = time_resp["serverTime"].as_u64().ok_or_else(|| {
             error!(
@@ -98,7 +112,6 @@ impl LyricsFetcher {
         debug!("Got secret key version: {version}");
 
         let totp = Self::generate_totp(server_time, &secret);
-        debug!("Generated TOTP: {totp} for version {version}");
 
         let ts = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -108,7 +121,7 @@ impl LyricsFetcher {
         let url = format!(
             "{TOKEN_URL}?reason=transport&productType=web-player&totp={totp}&totpVer={version}&ts={ts}"
         );
-        debug!("Fetching token from: {url}");
+        debug!("Fetching token from {TOKEN_URL}");
 
         let response = client
             .get(&url)
@@ -122,10 +135,9 @@ impl LyricsFetcher {
             .await?;
 
         debug!("Token response status: {}", response.status());
-        debug!("Token response headers: {:?}", response.headers());
 
+        // Not logged: the body holds the access token
         let token_resp: serde_json::Value = response.json().await?;
-        debug!("Token response body: {:?}", token_resp);
 
         if let Some(is_anon) = token_resp["isAnonymous"].as_bool()
             && is_anon
@@ -134,31 +146,44 @@ impl LyricsFetcher {
             return Err(LyricsFetcherErr::SongLyricsNotFound());
         }
 
-        token_resp["accessToken"]
-            .as_str()
-            .map(String::from)
-            .ok_or_else(|| {
-                error!("No 'accessToken' in token response: {:?}", token_resp);
-                LyricsFetcherErr::SongLyricsNotFound()
-            })
+        let token = token_resp["accessToken"].as_str().ok_or_else(|| {
+            error!("No 'accessToken' in token response");
+            LyricsFetcherErr::SongLyricsNotFound()
+        })?;
+        Ok(SpToken {
+            token: token.to_owned(),
+            // Without an expiry in the response, assume a short life
+            expires_at_ms: token_resp["accessTokenExpirationTimestampMs"]
+                .as_u64()
+                .unwrap_or_else(|| unix_time_ms() + 5 * 60 * 1000),
+            sp_dc: sp_dc.to_owned(),
+        })
+    }
+
+    /// The web player token for `sp_dc`, fetched only when there's no unexpired one from
+    /// an earlier song.
+    async fn sp_token(&self, sp_dc: &str) -> Result<String, LyricsFetcherErr> {
+        const MARGIN_MS: u64 = 60_000;
+        let mut cached = self.sp_token.lock().await;
+        if let Some(token) = cached.as_ref()
+            && token.sp_dc == sp_dc
+            && token.expires_at_ms > unix_time_ms() + MARGIN_MS
+        {
+            return Ok(token.token.clone());
+        }
+        let token = Self::get_sp_token(&self.client, sp_dc).await?;
+        let value = token.token.clone();
+        *cached = Some(token);
+        Ok(value)
     }
 
     pub(super) async fn request_track_spotify(
         &self,
         spotify_id: &str,
     ) -> Result<SongLyrics, LyricsFetcherErr> {
-        let sp_dc = self.settings.read().await.sp_dc.clone();
-        debug!(
-            "sp_dc is {} chars, starts with: {}",
-            sp_dc.len(),
-            &sp_dc[..sp_dc.len().min(10)]
-        );
+        let sp_dc = self.settings.read().await.sp_dc.trim().to_owned();
 
-        let token = Self::get_sp_token(&self.client, &sp_dc).await?;
-        debug!(
-            "Got sp token, starts with: {}",
-            &token[..token.len().min(20)]
-        );
+        let token = self.sp_token(&sp_dc).await?;
 
         let url = format!("{SPOTIFY_LYRICS_URL}/{spotify_id}?format=json&market=from_token");
         debug!("Fetching lyrics from: {url}");
@@ -174,12 +199,15 @@ impl LyricsFetcher {
             .await?;
 
         debug!("Lyrics response status: {}", response.status());
-        debug!("Lyrics response headers: {:?}", response.headers());
 
         if !response.status().is_success() {
             let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            error!("Lyrics request failed with status {status}: {body}");
+            if status.as_u16() == 401 {
+                // Rejected before its stated expiry: don't reuse it for the next song
+                *self.sp_token.lock().await = None;
+            }
+            // 404 just means Spotify has no lyrics for this track
+            debug!("Lyrics request failed with status {status}");
             return Err(LyricsFetcherErr::SongLyricsNotFound());
         }
 
