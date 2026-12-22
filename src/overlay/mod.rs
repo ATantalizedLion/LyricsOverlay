@@ -24,6 +24,7 @@ use update_ui::{UPDATE_NOTICE_HEIGHT, UpdateState};
 mod colors;
 mod lyrics_ui;
 mod media_controls_ui;
+mod on_screen;
 mod resize;
 mod settings_panel;
 mod update_ui;
@@ -80,6 +81,8 @@ pub struct LyricsAppUI {
     /// Last window (position, size) observed from `egui`, updated every frame
     /// regardless of the save throttle - `on_exit` flushes whatever's here last.
     last_known_window_rect: Option<([f32; 2], [f32; 2])>,
+    /// Pulls the window back onto a screen when it's off every connected monitor
+    on_screen_guard: on_screen::OnScreenGuard,
 
     /// Self-update progress, see `update_ui`
     update_state: UpdateState,
@@ -118,6 +121,7 @@ impl LyricsAppUI {
             theme_name_input: String::new(),
             last_window_save: Instant::now(),
             last_known_window_rect: None,
+            on_screen_guard: on_screen::OnScreenGuard::default(),
             update_state: UpdateState::Idle,
             update_status: None,
             restart_on_exit: false,
@@ -467,8 +471,9 @@ impl LyricsAppUI {
 }
 
 impl eframe::App for LyricsAppUI {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.schedule_repaint(ctx);
+        self.on_screen_guard.update(frame);
 
         let accent = theme_accent(&self.settings_cache);
         ctx.set_visuals(egui::Visuals {

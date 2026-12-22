@@ -34,11 +34,15 @@ windows = { version = "0.62", features = [
     "Media_Control",
     "Foundation",
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
     "Win32_System_Diagnostics_ToolHelp",
 ] }
 whatlang = "0.18.0"
 wasapi = "0.26.0"
 hound = "3.5.1"
+# eframe doesn't re-export it; needed for the native window handle (see overlay/on_screen.rs)
+raw-window-handle = "0.6.2"
 
 # TODO: Remove this patch (and vendor/egui-winit-0.33.3) once emilk/egui#8116 lands in a
 # released eframe/egui-winit version. Upstream doesn't set WS_EX_NOREDIRECTIONBITMAP for
