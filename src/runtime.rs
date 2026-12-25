@@ -24,6 +24,7 @@ use crate::spotify::SpotifyClient;
 use crate::spotify::SpotifyClientTrackError;
 use crate::spotify::auth::SpotifyAuthClient;
 use crate::spotify::auth::SpotifyClientAuthError;
+use crate::sync_lab;
 use crate::translation::TranslationError;
 use crate::translation::Translator;
 use crate::updater;
@@ -237,6 +238,7 @@ pub async fn start_runtime(
                 }
                 MessageToRT::CheckForUpdate { manual } => Ok(check_for_update(manual).await),
                 MessageToRT::InstallUpdate(release) => Ok(install_update(&release).await),
+                MessageToRT::RunSyncLab(action) => Ok(run_sync_lab(action, tx_ui.clone()).await),
             };
 
             match res {
@@ -324,6 +326,28 @@ async fn install_update(release: &updater::Release) -> Messages {
             Messages::to_ui(MessageToUI::UpdateFailed(e.to_string()))
         }
     }
+}
+
+async fn run_sync_lab(action: sync_lab::Action, tx_ui: mpsc::Sender<MessageToUI>) -> Messages {
+    let progress = |text: &str| {
+        let _ = tx_ui.try_send(MessageToUI::SyncLabStatus {
+            text: text.to_owned(),
+            done: false,
+        });
+    };
+    let text = match sync_lab::run(action, progress).await {
+        Ok(()) => match action {
+            sync_lab::Action::OpenLab => {
+                "Started in a console window, the page opens when it's ready".to_owned()
+            }
+            sync_lab::Action::AlignRecorded => "Started in a console window".to_owned(),
+        },
+        Err(e) => {
+            error!("Starting {action:?} failed: {e}");
+            format!("Failed: {e}")
+        }
+    };
+    Messages::to_ui(MessageToUI::SyncLabStatus { text, done: true })
 }
 
 async fn authenticate(

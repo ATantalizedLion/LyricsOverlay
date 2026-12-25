@@ -7,6 +7,7 @@ use crate::settings::{
     EasingModes, MediaControlsPosition, NowPlayingSource, ProgressBarPosition, Settings,
     TranslationDisplay, TranslationFilter,
 };
+use crate::sync_lab::Action as SyncLabAction;
 use crate::theming::{self, Theme};
 use crate::translation::{LANGUAGES, language_name, primary_language};
 
@@ -167,6 +168,7 @@ impl super::LyricsAppUI {
                             self.theme_settings(ui, background, accent, &mut settings);
                             behaviour_settings(ui, background, &mut settings);
                             translation_settings(ui, background, &mut settings);
+                            self.syllable_timing_settings(ui, background, &mut settings);
                             self.authentication_settings(ui, background, &mut settings);
                             self.update_settings(ui, background, accent, &mut settings);
                             advanced_settings(ui, background, &mut settings);
@@ -425,21 +427,6 @@ fn behaviour_settings(ui: &mut Ui, background: [u8; 3], settings: &mut Settings)
             ui.checkbox(&mut settings.caching_enabled, "");
         },
     );
-    if settings.caching_enabled {
-        settings_row(
-            ui,
-            background,
-            "Record Spotify for syllable timing",
-            "Record songs playing in the Spotify app (only Spotify's audio) into the lyrics cache, \
-             so the alignment tool in tools/align can add syllable timing to them. Only complete, \
-             uninterrupted plays from the start are kept. Recordings stay in the cache so they \
-             can be re-aligned later, about 10 MB per minute of audio.",
-            |ui| {
-                ui.checkbox(&mut settings.record_spotify_for_alignment, "");
-            },
-        );
-    }
-
     settings_row(
         ui,
         background,
@@ -790,7 +777,90 @@ impl super::LyricsAppUI {
     }
 }
 
+/// Tooltip ending for the buttons that start the alignment tool, see `sync_lab`
+const SYNC_LAB_SETUP_NOTE: &str = "Runs in its own console window; close it to stop. The first \
+     start downloads Python and the alignment models, a few GB, which takes a while.";
+
 impl super::LyricsAppUI {
+    fn syllable_timing_settings(
+        &mut self,
+        ui: &mut Ui,
+        background: [u8; 3],
+        settings: &mut Settings,
+    ) {
+        section_label(ui, background, "Syllable timing");
+        if !settings.caching_enabled {
+            ui.label(
+                RichText::new("Turn on Cache lyrics (Behaviour) to use these")
+                    .size(11.0)
+                    .color(super::readable_gray(background, 130)),
+            );
+            return;
+        }
+        settings_row(
+            ui,
+            background,
+            "Record Spotify for syllable timing",
+            "Record songs playing in the Spotify app (only Spotify's audio) into the lyrics cache, \
+             so they can be aligned (below) to add syllable timing. Only complete, uninterrupted \
+             plays from the start are kept. Recordings stay in the cache so they can be \
+             re-aligned later, about 10 MB per minute of audio.",
+            |ui| {
+                ui.checkbox(&mut settings.record_spotify_for_alignment, "");
+            },
+        );
+
+        let mut clicked = None;
+        settings_row(
+            ui,
+            background,
+            "Align recorded songs",
+            &format!(
+                "Add syllable timing to the recorded songs that don't have it yet, with the \
+                 settings last saved in the sync lab. {SYNC_LAB_SETUP_NOTE}"
+            ),
+            |ui| {
+                if ui
+                    .add_enabled(!self.sync_lab_busy, egui::Button::new("Align"))
+                    .clicked()
+                {
+                    clicked = Some(SyncLabAction::AlignRecorded);
+                }
+            },
+        );
+        settings_row(
+            ui,
+            background,
+            "Sync lab",
+            &format!(
+                "Opens a page in your browser for trying alignment settings and models on \
+                 recorded songs, comparing the results while the song plays, and putting the \
+                 best timing into the overlay. {SYNC_LAB_SETUP_NOTE}"
+            ),
+            |ui| {
+                if ui
+                    .add_enabled(!self.sync_lab_busy, egui::Button::new("Open"))
+                    .clicked()
+                {
+                    clicked = Some(SyncLabAction::OpenLab);
+                }
+            },
+        );
+        if let Some(action) = clicked
+            && self.tx.try_send(MessageToRT::RunSyncLab(action)).is_ok()
+        {
+            self.sync_lab_busy = true;
+            self.sync_lab_status = Some("Starting…".into());
+        }
+        if let Some(status) = &self.sync_lab_status {
+            ui.label(
+                RichText::new(status)
+                    .size(11.0)
+                    .color(super::readable_gray(background, 130)),
+            );
+        }
+    }
+
     fn update_settings(
         &mut self,
         ui: &mut Ui,

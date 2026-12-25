@@ -35,6 +35,7 @@ mod runtime;
 mod settings;
 mod smtc;
 mod spotify;
+mod sync_lab;
 mod theming;
 mod translation;
 mod updater;
@@ -58,6 +59,12 @@ pub enum MessageToUI {
     /// The update is downloaded and in place, restart to use it
     UpdateInstalled,
     UpdateFailed(String),
+    /// Progress of a sync lab / alignment start. `done`: it started or failed, the
+    /// buttons can be used again
+    SyncLabStatus {
+        text: String,
+        done: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -75,6 +82,8 @@ pub enum MessageToRT {
         manual: bool,
     },
     InstallUpdate(updater::Release),
+    /// Set up the alignment tool if needed and start it, see `sync_lab`
+    RunSyncLab(sync_lab::Action),
 }
 
 fn main() {

@@ -87,6 +87,11 @@ pub struct LyricsAppUI {
     update_status: Option<String>,
     /// An update was installed: start the new exe once this one has closed
     restart_on_exit: bool,
+
+    /// Sync lab / "align recorded songs" start in progress, see `sync_lab`
+    sync_lab_busy: bool,
+    /// How the last sync lab start went, shown in settings
+    sync_lab_status: Option<String>,
 }
 
 impl LyricsAppUI {
@@ -121,6 +126,8 @@ impl LyricsAppUI {
             update_state: UpdateState::Idle,
             update_status: None,
             restart_on_exit: false,
+            sync_lab_busy: false,
+            sync_lab_status: None,
         }
     }
 
@@ -203,6 +210,12 @@ impl LyricsAppUI {
                     }
                     self.update_status = Some("Update failed".into());
                     self.show_error(format!("Update failed: {err}"));
+                }
+                MessageToUI::SyncLabStatus { text, done } => {
+                    if done {
+                        self.sync_lab_busy = false;
+                    }
+                    self.sync_lab_status = Some(text);
                 }
                 MessageToUI::RateLimitsExceeded => {
                     self.show_error("Rate limits exceeded!".to_string());
