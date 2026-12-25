@@ -28,8 +28,7 @@ You can choose which languages get translated, e.g. translate Japanese but leave
 
 ### Syllable timing (optional)
 If a song's lyrics come with word or syllable timing (Enhanced LRC), the current line fills in as it's sung. 
-For songs you have as audio files, the alignment tool in [`tools/align`](tools/align/README.md) can add syllable timing to lyrics the overlay has already cached, using vocal separation and a forced-alignment model. It's a separate Python tool, since the models are several GB. 
-With Settings → Record Spotify for syllable timing on, songs you play from start to end in the Spotify app are recorded for the tool to process with `--pending`.
+Songs without it can get it from the audio: turn on Settings → Syllable timing → Record Spotify for syllable timing, play songs from start to end in the Spotify app, then click **Align** (Align recorded songs) in the same section. **Sync lab → Open** opens a page in your browser for trying alignment settings and models on those recordings and comparing the results while the song plays. Both run the alignment tool from [`tools/align`](tools/align/README.md) in a console window; the first start downloads Python and the models (a few GB), later starts are quick. The tool also works on songs you have as audio files, from a clone of this repo.
 
 ## Where files are stored
 Config, cached lyrics, logs and custom themes live in `%APPDATA%\LyricsOverlay` (Settings → Advanced → Data folder → Open). 

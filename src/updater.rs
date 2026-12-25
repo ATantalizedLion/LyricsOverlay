@@ -68,7 +68,7 @@ struct GithubAsset {
     browser_download_url: String,
 }
 
-fn client() -> reqwest::Client {
+pub(crate) fn client() -> reqwest::Client {
     reqwest::Client::builder()
         // GitHub's API rejects requests without a User-Agent
         .user_agent(concat!("LyricsOverlay/", env!("CARGO_PKG_VERSION")))
@@ -209,12 +209,12 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 }
 
 /// The hash out of a `sha256sum`-style `<hash>  <file>` line.
-fn parse_checksum(text: &str) -> Option<String> {
+pub(crate) fn parse_checksum(text: &str) -> Option<String> {
     let hash = text.split_whitespace().next()?;
     (hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit())).then(|| hash.to_owned())
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
     bytes.iter().fold(String::new(), |mut s, b| {
         let _ = write!(s, "{b:02x}");

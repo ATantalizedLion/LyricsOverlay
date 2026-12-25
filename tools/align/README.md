@@ -6,7 +6,24 @@ them to the song's audio. The overlay then fills in the current line syllable by
 
 This is an optional extra. It works on songs you have as audio files, or on songs the
 overlay recorded while you played them in Spotify (see below). It needs Python and a few GB
-of machine-learning libraries and models, so it is kept separate from the exe.
+of machine-learning libraries and models, so those aren't in the exe: they're installed the
+first time the tool runs.
+
+## From the overlay (no clone needed)
+
+The exe carries this tool's files. In Settings → Syllable timing:
+
+- **Align recorded songs → Align** runs `align.py --pending`.
+- **Sync lab → Open** starts the sync lab (below) and opens it in your browser.
+
+Each runs in its own console window (close it to stop the lab). The overlay writes the
+tool to `%APPDATA%\LyricsOverlay\align-tool` and runs it with [uv](https://docs.astral.sh/uv/),
+using the uv on your PATH or, if there's none, downloading uv into that folder. The first
+start then installs Python and the packages from `uv.lock` (a few GB, including the
+CUDA build of PyTorch), so it takes a while; later starts are quick.
+
+The rest of this page is about running the tool from a clone, which also lets you pass
+your own audio files and options.
 
 ## How it works
 
