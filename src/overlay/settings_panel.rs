@@ -821,7 +821,7 @@ impl super::LyricsAppUI {
             ),
             |ui| {
                 if ui
-                    .add_enabled(!self.sync_lab_busy, egui::Button::new("Align"))
+                    .add_enabled(!self.sync_lab.busy, egui::Button::new("Align"))
                     .clicked()
                 {
                     clicked = Some(SyncLabAction::AlignRecorded);
@@ -839,7 +839,7 @@ impl super::LyricsAppUI {
             ),
             |ui| {
                 if ui
-                    .add_enabled(!self.sync_lab_busy, egui::Button::new("Open"))
+                    .add_enabled(!self.sync_lab.busy, egui::Button::new("Open"))
                     .clicked()
                 {
                     clicked = Some(SyncLabAction::OpenLab);
@@ -849,10 +849,10 @@ impl super::LyricsAppUI {
         if let Some(action) = clicked
             && self.tx.try_send(MessageToRT::RunSyncLab(action)).is_ok()
         {
-            self.sync_lab_busy = true;
-            self.sync_lab_status = Some("Starting…".into());
+            self.sync_lab.busy = true;
+            self.sync_lab.status = Some("Starting…".into());
         }
-        if let Some(status) = &self.sync_lab_status {
+        if let Some(status) = &self.sync_lab.status {
             ui.label(
                 RichText::new(status)
                     .size(11.0)
