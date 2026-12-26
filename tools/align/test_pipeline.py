@@ -547,3 +547,35 @@ def test_testset_import_scores_batches(lab_server, monkeypatch):
     score = tune["run_list"][0]["score"]
     assert score["n"] == 4 and score["median"] == 100 and score["bias"] > 0
     assert testset.remove_all() == 1
+
+
+def test_backing_in_parentheses_is_aligned_where_it_is_sung():
+    # The "backing" is actually sung, clearly, between the lead's words.
+    lrc = [{"time_ms": 1000, "text": "du (du hast) du hast mich"}]
+    sung = [(1000, "du"), (1600, "du hast"), (3500, "du hast mich")]
+    skipped, _ = run(RunConfig(unit="word", auto_shift=False, align_backing=False), lines=lrc, events=sung)
+    aligned, _ = run(RunConfig(unit="word", auto_shift=False), lines=lrc, events=sung)
+    starts = lambda r: [s["start_ms"] for s in r["lines"][0]["segments"]]
+    assert starts(aligned)[1:3] == [1600, letter_start_ms(sung, 4)]
+    assert starts(aligned)[3] == 3500
+    assert starts(skipped)[1] != 1600
+
+
+def test_backing_that_is_not_sung_stays_spread():
+    lrc = [{"time_ms": 1000, "text": "it's me (it's me) the problem"}]
+    sung = [(1000, "it's me"), (3000, "the problem")]
+    result, _ = run(RunConfig(unit="word", auto_shift=False), lines=lrc, events=sung)
+    plain, _ = run(RunConfig(unit="word", auto_shift=False, align_backing=False), lines=lrc, events=sung)
+    assert result["lines"][0]["segments"] == plain["lines"][0]["segments"]
+
+
+def test_lines_that_drift_far_from_the_lrc_lose_their_timing():
+    # The second line is sung 3 s after its LRC time, inside a long window.
+    lrc = [{"time_ms": 1000, "text": "hello world"}, {"time_ms": 4000, "text": "never again"},
+           {"time_ms": 10000, "text": "ok"}]
+    sung = [(1000, "hello world"), (7000, "never again"), (10000, "ok")]
+    kept, _ = run(RunConfig(unit="word", auto_shift=False, max_drift_ms=0), lines=lrc, events=sung)
+    guarded, _ = run(RunConfig(unit="word", auto_shift=False), lines=lrc, events=sung)
+    assert [l["status"] for l in kept["lines"]] == ["ok", "ok", "ok"]
+    assert [l["status"] for l in guarded["lines"]] == ["ok", "drift", "ok"]
+    assert not guarded["lines"][1]["segments"] and guarded["stats"]["drift"] == 1

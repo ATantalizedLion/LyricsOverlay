@@ -126,6 +126,12 @@ as files, pass them: `uv run lab.py "D:\Music\song.flac"`.
   shifted get a "shifted" tag; click it to listen with the same shift.
 - **Skip (backing vocals)** (on by default): text in parentheses, usually backing vocals
   or echoes, isn't forced onto the audio; its syllables are timed from their neighbours.
+  With **Align backing where heard** (on by default) the text in parentheses is still tried
+  against the audio, and its timing is kept where it's clearly sung, as with chants that
+  the lyrics put in parentheses.
+- **Max drift from LRC** (2000 ms by default, line by line only): a line whose first
+  syllable lands further than this from its LRC time loses its syllable timing (shown as
+  "drift"). This catches lines the aligner placed in an instrumental gap or on the next line.
 - **Delete all recordings…** (in the library view) removes every recording the overlay made, plus
   the lab's vocals made from them and the "already tried" markers, so those songs get
   recorded again. It can also take out the syllable timing made from them, since the

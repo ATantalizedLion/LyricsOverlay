@@ -952,6 +952,7 @@ dev = [
 uvr = [
     { name = "audio-separator", version = "0.45.0", source = { registry = "https://pypi.org/simple" }, extra = ["cpu"], marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
     { name = "audio-separator", version = "0.48.0", source = { registry = "https://pypi.org/simple" }, extra = ["cpu"], marker = "platform_machine != 'arm64' or sys_platform != 'darwin'" },
+    { name = "audioread" },
 ]
 
 [package.metadata]
@@ -971,7 +972,10 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=8" }]
-uvr = [{ name = "audio-separator", extras = ["cpu"], specifier = ">=0.30" }]
+uvr = [
+    { name = "audio-separator", extras = ["cpu"], specifier = ">=0.30" },
+    { name = "audioread", specifier = ">=3" },
+]
 
 [[package]]
 name = "markupsafe"

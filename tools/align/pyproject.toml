@@ -19,7 +19,7 @@ dependencies = [
 [dependency-groups]
 dev = ["pytest>=8"]
 # Optional UVR vocal models (BS-Roformer, MDX-Net) for the sync lab: `uv sync --group uvr`.
-uvr = ["audio-separator[cpu]>=0.30"]
+uvr = ["audio-separator[cpu]>=0.30", "audioread>=3"]  # audio-separator imports audioread without depending on it
 
 [tool.uv]
 package = false

@@ -69,7 +69,7 @@ td .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; v
 #lines tr { cursor: pointer; }
 #lines tr.cur td { background: var(--panel2); }
 .cell { display: inline-block; min-width: 46px; text-align: right; border-radius: 4px; padding: 0 4px; }
-.cell.low { background: rgba(255,181,71,.18); color: var(--warn); }
+.cell.low, .cell.drift { background: rgba(255,181,71,.18); color: var(--warn); }
 .cell.failed { background: rgba(255,107,107,.18); color: var(--bad); }
 .ref { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
 .ref .words { font-size: 18px; line-height: 1.8; margin: 6px 0; }
@@ -215,6 +215,10 @@ const FIELDS = [
   { key: "offset_ms", label: "Offset (ms)", type: "number", step: 10, help: "Positive makes every syllable later." },
   { key: "skip_backing", label: "Skip (backing vocals)", type: "checkbox",
     help: "Text in parentheses isn't forced onto the audio; its syllables are timed from their neighbours." },
+  { key: "align_backing", label: "Align backing where heard", type: "checkbox",
+    help: "With Skip on: still try aligning the text in parentheses, and keep it where it's clearly sung (e.g. chants written in parentheses)." },
+  { key: "max_drift_ms", adv: true, label: "Max drift from LRC (ms)", type: "number", step: 250, only: "line",
+    help: "Lines whose first syllable lands further than this from the LRC time keep line timing only. 0 = off." },
   { key: "auto_shift", label: "Auto shift", type: "checkbox",
     help: "If the singing sits consistently early or late against the LRC (a misjudged recording start), shift the audio to match first." },
   { key: "retime_lines", adv: true, label: "Move line starts", type: "checkbox", help: "Start each aligned line at its first syllable." },
@@ -309,7 +313,7 @@ function updateFormState() {
   for (const fd of FIELDS) {
     let off = false;
     if (fd.only && fd.only !== S.cfg.mode) off = true;
-    if (even && ["separator", "mode", "star", "min_confidence", "pad_before_ms", "pad_after_ms", "max_window_ms", "anchor_slack_ms", "auto_shift", "skip_backing"].includes(fd.key)) off = true;
+    if (even && ["separator", "mode", "star", "min_confidence", "pad_before_ms", "pad_after_ms", "max_window_ms", "anchor_slack_ms", "auto_shift", "skip_backing", "align_backing", "max_drift_ms"].includes(fd.key)) off = true;
     const wrap = document.querySelector(`.field[data-key="${fd.key}"]`);
     wrap.classList.toggle("disabled", off);
     $("f_" + fd.key).disabled = off;
@@ -1015,10 +1019,10 @@ function draw() {
     run.lines.forEach((l, li) => {
       const next = run.lines[li + 1]?.time_ms ?? l.time_ms + 5000;
       if (next < v.start || l.time_ms > v.start + v.span) return;
-      if (l.status === "low" || l.status === "failed") {
-        ctx.fillStyle = l.status === "low" ? "rgba(255,181,71,.12)" : "rgba(255,107,107,.12)";
+      if (l.status === "low" || l.status === "drift" || l.status === "failed") {
+        ctx.fillStyle = l.status !== "failed" ? "rgba(255,181,71,.12)" : "rgba(255,107,107,.12)";
         const a = x(l.time_ms), b = x(next); ctx.fillRect(a, y0 + 3, b - a, h - 6);
-        ctx.fillStyle = l.status === "low" ? C("--warn") : C("--bad");
+        ctx.fillStyle = l.status !== "failed" ? C("--warn") : C("--bad");
         ctx.fillText(`${l.status}${l.confidence != null ? " " + l.confidence.toFixed(2) : ""}`, a + 4, y0 + h / 2);
         return;
       }
