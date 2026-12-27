@@ -291,8 +291,7 @@ function sweepPlaceholder() {
     min_confidence: "-5, -4, -3", anchor_slack_ms: "0, 1000, 3000", max_window_ms: "10000, 30000" }[fd.key];
   $("sweepValues").placeholder = fd.type === "select" ? Object.keys(fd.opts()).join(", ")
     : fd.type === "checkbox" ? "true, false" : (ex || "values, comma separated");
-  // UVR models are slow and an optional install, so a separator sweep leaves them out unless typed in.
-  if (fd.type === "select") $("sweepValues").value = Object.keys(fd.opts()).filter((k) => !k.startsWith("uvr:")).join(", ");
+  if (fd.type === "select") $("sweepValues").value = Object.keys(fd.opts()).join(", ");
   else $("sweepValues").value = "";
 }
 function readField(fd) {

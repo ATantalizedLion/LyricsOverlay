@@ -1,6 +1,6 @@
 """Add syllable timing to LyricsOverlay's cached lyrics by aligning them to the audio.
 
-Pipeline: find the song's cache entry -> separate vocals (Demucs) -> per lyric line,
+Pipeline: find the song's cache entry -> separate vocals (BS-Roformer by default) -> per lyric line,
 force-align the line's syllables to the vocals with the multilingual MMS aligner ->
 write the timing back into the cache entry, which the overlay picks up the next time
 the song plays.

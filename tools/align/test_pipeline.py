@@ -11,7 +11,7 @@ import soundfile as sf
 
 from ctc import forced_align_detailed
 from fakes import FakePool, encode, letter_start_ms
-from pipeline import RunConfig, run_alignment, to_cache_lines
+from pipeline import DEFAULT_SEPARATOR, RunConfig, run_alignment, to_cache_lines
 from text import MMS_LABELS
 
 EVENTS = [(1000, "hello world"), (4000, "never again"), (8000, "ok")]
@@ -176,7 +176,7 @@ def test_lab_end_to_end(lab_server):
     assert [j["status"] for j in state] == ["done", "done"], state
     song = json.loads(call(f"{base}/api/song/{sid}")[2])
     assert [r["label"] for r in song["runs"]] == ["a", "b"]
-    assert song["vocals"] == ["htdemucs"]
+    assert song["vocals"] == [DEFAULT_SEPARATOR]
     assert [u["text"] for u in song["lines"][0]["units"]] == ["hello ", "world"]
 
     run_id = song["runs"][0]["id"]
@@ -199,7 +199,7 @@ def test_lab_end_to_end(lab_server):
 
     status, headers, data = call(f"{base}/audio/{sid}/mix", headers={"Range": "bytes=10-19"})
     assert status == 206 and len(data) == 10 and headers["Content-Range"].endswith(f"/{(entry / 'recording.wav').stat().st_size}")
-    peaks = json.loads(call(f"{base}/api/song/{sid}/peaks?source=vocals:htdemucs")[2])
+    peaks = json.loads(call(f"{base}/api/song/{sid}/peaks?source=vocals:{DEFAULT_SEPARATOR}")[2])
     assert len(peaks["peaks"]) == DURATION // 10
 
     call(f"{base}/api/song/{sid}/runs/{run_id}", "DELETE")

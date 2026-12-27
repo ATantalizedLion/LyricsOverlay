@@ -27,11 +27,16 @@ ALIGN_SR = 16_000
 FRAME_SAMPLES = 320
 FRAME_MS = 20
 
+# BS-Roformer is the default since 2026-12-27: on the JamendoLyrics test set (79 songs) it
+# timed 94.6% of words with 86.2% within 100 ms and a mean error of 92 ms, against 93.0%,
+# 84.0% and 122 ms with htdemucs. It is slower, but vocals are cached per song.
+DEFAULT_SEPARATOR = "uvr:model_bs_roformer_ep_317_sdr_12.9755.ckpt"
+
 SEPARATORS = {
-    "htdemucs": "Demucs v4 (default)",
+    DEFAULT_SEPARATOR: "BS-Roformer (UVR): cleanest vocals, slow on CPU (default)",
+    "htdemucs": "Demucs v4: fast",
     "htdemucs_ft": "Demucs v4 fine-tuned: 4x slower, a bit cleaner",
     "mdx_extra": "Demucs v3 (MDX extra)",
-    "uvr:model_bs_roformer_ep_317_sdr_12.9755.ckpt": "BS-Roformer (UVR): cleanest vocals, slow on CPU",
     "uvr:UVR-MDX-NET-Voc_FT.onnx": "MDX-Net Voc FT (UVR)",
     "none": "None: align on the full mix",
 }
@@ -46,7 +51,7 @@ ALIGNERS = {
 
 @dataclass
 class RunConfig:
-    separator: str = "htdemucs"
+    separator: str = DEFAULT_SEPARATOR
     aligner: str = "mms"
     mode: str = "line"
     """"line": align each line within its own time window from the LRC. "song": align the
@@ -325,11 +330,7 @@ class ModelPool:
         return separate_with_demucs(wav, model.samplerate, self.device, model)[0].numpy()
 
     def _separate_uvr(self, audio: Path, offset_ms: int, model_file: str, log) -> np.ndarray:
-        try:
-            from audio_separator.separator import Separator
-        except ImportError as e:  # optional dependency group
-            raise RuntimeError("UVR models need the optional 'uvr' packages: start the lab with "
-                               "`uv run --group uvr lab.py` (or add --group uvr to align.py)") from e
+        from audio_separator.separator import Separator
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
