@@ -12,7 +12,8 @@ of machine-learning libraries and models, so it is kept separate from the exe.
 
 1. Finds the song's entry in the overlay's lyrics cache (`%APPDATA%\LyricsOverlay\cache`)
    by the audio file's title/artist tags and duration.
-2. Separates the vocals from the music with [Demucs](https://github.com/facebookresearch/demucs).
+2. Separates the vocals from the music with a BS-Roformer model via
+   [audio-separator](https://github.com/nomadkaraoke/python-audio-separator) (Demucs is an option).
 3. Splits each lyric line into syllables (hyphenation patterns via `pyphen`, one syllable
    per character for Chinese/Japanese/Korean).
 4. For each line, force-aligns its syllables to the vocals within that line's time window,
@@ -30,8 +31,9 @@ uv run align.py "D:\Music\Rick Astley - Never Gonna Give You Up.flac"
 ```
 
 Play the song once in the overlay first (with caching on) so its lyrics are in the cache.
-The first run downloads the Python packages and models (a few GB). Expect roughly a minute
-per song on CPU, a few seconds with an NVIDIA GPU.
+The first run downloads the Python packages and models (a few GB). With the default
+BS-Roformer separator expect about a minute per song with an NVIDIA GPU and several on CPU;
+`--separator htdemucs` is much faster (a few seconds on a GPU) and a little less accurate.
 
 ### Songs recorded from Spotify
 
@@ -72,14 +74,14 @@ Useful options (`uv run align.py --help` for all):
 | `--words` | Time whole words instead of syllables |
 | `--dry-run` | Print the result as Enhanced LRC instead of writing the cache |
 | `--lrc-out file.lrc` | Also save the result as an Enhanced LRC file |
-| `--separator htdemucs_ft` | Vocal separation model (see the lab section below) |
+| `--separator htdemucs` | Vocal separation model (see the lab section below) |
 | `--aligner w2v2-large` | Alignment model |
 | `--mode song` | Align the whole song in one pass instead of line by line |
 | `--offset -80` | Shift all syllable times, in ms |
 | `--min-confidence -4.0` | Lower to keep more lines, raise to drop doubtful ones |
 
 **GPU:** on Windows the tool installs PyTorch's CUDA build, so it uses an NVIDIA GPU when
-there is one (seconds per song instead of minutes). Both tools print the device they use
+there is one (many times faster than the CPU). Both tools print the device they use
 (`device cuda` or `device cpu`).
 
 ## Tuning and comparing models: the sync lab
@@ -126,6 +128,12 @@ as files, pass them: `uv run lab.py "D:\Music\song.flac"`.
   shifted get a "shifted" tag; click it to listen with the same shift.
 - **Skip (backing vocals)** (on by default): text in parentheses, usually backing vocals
   or echoes, isn't forced onto the audio; its syllables are timed from their neighbours.
+  With **Align backing where heard** (on by default) the text in parentheses is still tried
+  against the audio, and its timing is kept where it's clearly sung, as with chants that
+  the lyrics put in parentheses.
+- **Max drift from LRC** (2000 ms by default, line by line only): a line whose first
+  syllable lands further than this from its LRC time loses its syllable timing (shown as
+  "drift"). This catches lines the aligner placed in an instrumental gap or on the next line.
 - **Delete all recordings…** (in the library view) removes every recording the overlay made, plus
   the lab's vocals made from them and the "already tried" markers, so those songs get
   recorded again. It can also take out the syllable timing made from them, since the
@@ -152,10 +160,11 @@ The models you can choose from:
 
 | Separator | |
 |---|---|
-| `htdemucs` | Demucs v4, the default |
+| `uvr:model_bs_roformer_ep_317_sdr_12.9755.ckpt` | UVR's BS-Roformer, the default: the most accurate timing on the test set, but the slowest |
+| `htdemucs` | Demucs v4: much faster, a little less accurate |
 | `htdemucs_ft` | Demucs v4 fine-tuned: about 4x slower, slightly cleaner |
 | `mdx_extra` | Demucs v3 |
-| `uvr:…` | UVR's BS-Roformer and MDX-Net vocal models. Optional extra: start the lab with `uv run --group uvr lab.py` |
+| `uvr:UVR-MDX-NET-Voc_FT.onnx` | UVR's MDX-Net vocal model |
 | `none` | No separation, align on the full mix |
 
 | Aligner | |

@@ -14,12 +14,13 @@ dependencies = [
     "mutagen>=1.47",
     "soundfile>=0.12",
     "numpy>=1.26",
+    # UVR vocal models, including the default BS-Roformer separator.
+    "audio-separator[cpu]>=0.30",
+    "audioread>=3",  # audio-separator imports audioread without depending on it
 ]
 
 [dependency-groups]
 dev = ["pytest>=8"]
-# Optional UVR vocal models (BS-Roformer, MDX-Net) for the sync lab: `uv sync --group uvr`.
-uvr = ["audio-separator[cpu]>=0.30"]
 
 [tool.uv]
 package = false

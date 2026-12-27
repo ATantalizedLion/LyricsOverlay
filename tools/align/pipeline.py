@@ -27,11 +27,16 @@ ALIGN_SR = 16_000
 FRAME_SAMPLES = 320
 FRAME_MS = 20
 
+# BS-Roformer is the default since 2026-12-27: on the JamendoLyrics test set (79 songs) it
+# timed 94.6% of words with 86.2% within 100 ms and a mean error of 92 ms, against 93.0%,
+# 84.0% and 122 ms with htdemucs. It is slower, but vocals are cached per song.
+DEFAULT_SEPARATOR = "uvr:model_bs_roformer_ep_317_sdr_12.9755.ckpt"
+
 SEPARATORS = {
-    "htdemucs": "Demucs v4 (default)",
+    DEFAULT_SEPARATOR: "BS-Roformer (UVR): cleanest vocals, slow on CPU (default)",
+    "htdemucs": "Demucs v4: fast",
     "htdemucs_ft": "Demucs v4 fine-tuned: 4x slower, a bit cleaner",
     "mdx_extra": "Demucs v3 (MDX extra)",
-    "uvr:model_bs_roformer_ep_317_sdr_12.9755.ckpt": "BS-Roformer (UVR): cleanest vocals, slow on CPU",
     "uvr:UVR-MDX-NET-Voc_FT.onnx": "MDX-Net Voc FT (UVR)",
     "none": "None: align on the full mix",
 }
@@ -46,7 +51,7 @@ ALIGNERS = {
 
 @dataclass
 class RunConfig:
-    separator: str = "htdemucs"
+    separator: str = DEFAULT_SEPARATOR
     aligner: str = "mms"
     mode: str = "line"
     """"line": align each line within its own time window from the LRC. "song": align the
@@ -77,6 +82,16 @@ class RunConfig:
     """Don't force text in parentheses (usually backing vocals or echoes, which the
     separated vocals barely contain or overlap with the lead) onto the audio: a wildcard
     takes its place and its syllables are timed from their neighbours."""
+    # Both measured 2026-12-26. Max drift 2000 on the JamendoLyrics test set: mean word
+    # error 122 -> 77 ms, words over 1 s off 265 -> 169, 0.5% fewer words timed. Align
+    # backing changes nothing there (it has few parentheses) and fixes 8 of the 53 lines of
+    # Rammstein's Deutschland, whose chants are written in parentheses.
+    align_backing: bool = True
+    """With skip_backing: also try forcing the text in parentheses onto the audio, and keep
+    its timing where it's clearly sung (in some songs the "backing" is the main chant)."""
+    max_drift_ms: int = 2000
+    """Line mode: drop the timing of a line whose first syllable lands further than this
+    from its LRC time (the aligner wandered into a gap or the next line). 0 = off."""
     auto_shift: bool = True
     """If the singing sits consistently early or late against the LRC line times (typically
     because a recording's start position was misjudged), shift the audio to match the
@@ -315,11 +330,7 @@ class ModelPool:
         return separate_with_demucs(wav, model.samplerate, self.device, model)[0].numpy()
 
     def _separate_uvr(self, audio: Path, offset_ms: int, model_file: str, log) -> np.ndarray:
-        try:
-            from audio_separator.separator import Separator
-        except ImportError as e:  # optional dependency group
-            raise RuntimeError("UVR models need the optional 'uvr' packages: start the lab with "
-                               "`uv run --group uvr lab.py` (or add --group uvr to align.py)") from e
+        from audio_separator.separator import Separator
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -541,6 +552,38 @@ def line_windows(lines: list[dict], song_end_ms: int, cfg: RunConfig) -> list[tu
     return out
 
 
+# align_backing keeps the backing text aligned only if that doesn't make the lead fit
+# noticeably worse (mean log-probability, as min_confidence).
+BACKING_LEAD_TOLERANCE = 0.5
+
+
+def _align_window(em: np.ndarray, aligner: CtcAligner, syllables, f0: int, f1: int, cfg: RunConfig):
+    """One line aligned within frames f0..f1: (times, mean log-probability per syllable
+    index) or None."""
+    targets, owner = _targets(syllables, aligner)
+    if not any(x is not None for x in owner) or f1 - f0 < 5:
+        return None
+    if cfg.star:
+        if targets[0] != aligner.star:
+            targets, owner = [aligner.star, *targets], [None, *owner]
+        if targets[-1] != aligner.star:
+            targets, owner = [*targets, aligner.star], [*owner, None]
+    res = forced_align_detailed(em[f0:f1], targets, blank=aligner.blank)
+    if res is None:
+        return None
+    spans, lps = res
+    per_syl: dict[int, list[float]] = {}
+    for vals, o in zip(lps, owner):
+        if o is not None:
+            per_syl.setdefault(o[0], []).extend(vals)
+    return _times_from_spans(spans, owner, len(syllables), f0, key=lambda o: o[0]), per_syl
+
+
+def _mean(per_syl: dict, keep) -> float:
+    vals = [v for i, vs in per_syl.items() if keep(i) for v in vs]
+    return float(np.mean(vals)) if vals else float("-inf")
+
+
 def align_lines(em: np.ndarray, aligner: CtcAligner, lines, sylls, cfg: RunConfig,
                 song_end_ms: int):
     """Line mode: each line force-aligned within its own window. Returns per line
@@ -548,24 +591,36 @@ def align_lines(em: np.ndarray, aligner: CtcAligner, lines, sylls, cfg: RunConfi
     results = []
     for line, syllables, (start, end) in zip(lines, sylls, line_windows(lines, song_end_ms, cfg)):
         f0, f1 = start // FRAME_MS, min(len(em), end // FRAME_MS)
-        targets, owner = _targets(syllables, aligner)
-        if not any(x is not None for x in owner) or f1 - f0 < 5:
-            results.append(None)
-            continue
-        if cfg.star:
-            if targets[0] != aligner.star:
-                targets, owner = [aligner.star, *targets], [None, *owner]
-            if targets[-1] != aligner.star:
-                targets, owner = [*targets, aligner.star], [*owner, None]
-        res = forced_align_detailed(em[f0:f1], targets, blank=aligner.blank)
+        res = _align_window(em, aligner, syllables, f0, f1, cfg)
         if res is None:
             results.append(None)
             continue
-        spans, lps = res
-        flat = [v for vals, o in zip(lps, owner) if o is not None for v in vals]
-        conf = float(np.mean(flat)) if flat else float("-inf")
-        results.append((_times_from_spans(spans, owner, len(syllables), f0, key=lambda o: o[0]), conf))
+        times, per_syl = res
+        conf = _mean(per_syl, lambda i: True)
+        backing = {i for i, s in enumerate(syllables) if getattr(s, "backing", False)}
+        if cfg.align_backing and backing:
+            for i in backing:
+                syllables[i].backing = False
+            full = _align_window(em, aligner, syllables, f0, f1, cfg)
+            keep = False
+            if full is not None:
+                lead = _mean(full[1], lambda i: i not in backing)
+                keep = (_mean(full[1], lambda i: i in backing) >= cfg.min_confidence
+                        and lead >= conf - BACKING_LEAD_TOLERANCE)
+            if keep:
+                times, conf = full[0], lead
+            else:
+                for i in backing:
+                    syllables[i].backing = True
+        results.append((times, conf))
     return results
+
+
+def drifted(times, line_ms: int, max_drift_ms: int) -> bool:
+    """True if the line's first timed syllable is further than max_drift_ms from its
+    LRC time."""
+    first = next((t[0] for t in times if t is not None), None)
+    return bool(max_drift_ms) and first is not None and abs(first - line_ms) > max_drift_ms
 
 
 def align_song(em: np.ndarray, aligner: CtcAligner, lines, sylls, cfg: RunConfig,
@@ -652,7 +707,7 @@ def run_alignment(lines: list[dict], audio: Path | None, audio_offset_ms: int, c
 
     Returns {"config", "lang", "lines": [{time_ms, orig_time_ms, text, segments,
     confidence, status}], "stats"}. `status` is "ok", "low" (below min_confidence; no
-    segments), "failed" or "empty"."""
+    segments), "drift" (landed too far from its LRC time; no segments), "failed" or "empty"."""
     t_start = time.time()
     timings = {}
     lang = None if cfg.unit == "word" else (cfg.lang or detect_language([l["text"] for l in lines]))
@@ -720,6 +775,8 @@ def run_alignment(lines: list[dict], audio: Path | None, audio_offset_ms: int, c
             entry["confidence"] = None if conf is None else round(conf, 3)
             if conf is not None and conf < cfg.min_confidence:
                 entry["status"] = "low"
+            elif cfg.mode == "line" and conf is not None and drifted(times, line["time_ms"], cfg.max_drift_ms):
+                entry["status"] = "drift"
             else:
                 li = len(out_lines)
                 next_ms = lines[li + 1]["time_ms"] if li + 1 < len(lines) else song_end_ms
@@ -738,7 +795,7 @@ def run_alignment(lines: list[dict], audio: Path | None, audio_offset_ms: int, c
         if entry["status"] != "empty":
             score = "failed" if entry["confidence"] is None and entry["status"] == "failed" \
                 else ("-" if entry["confidence"] is None else f"{entry['confidence']:.2f}")
-            label = {"ok": "ok  ", "low": "skip", "failed": "skip"}[entry["status"]]
+            label = {"ok": "ok  ", "low": "skip", "drift": "skip", "failed": "skip"}[entry["status"]]
             shown = "|".join(s["text"].strip() for s in entry["segments"]) or line["text"]
             log(f"  {label}  [{fmt_ms(line['time_ms'])}] ({score}) {shown}")
 
@@ -754,6 +811,7 @@ def run_alignment(lines: list[dict], audio: Path | None, audio_offset_ms: int, c
         "lines": len(sung),
         "aligned": sum(l["status"] == "ok" for l in sung),
         "low": sum(l["status"] == "low" for l in sung),
+        "drift": sum(l["status"] == "drift" for l in sung),
         "failed": sum(l["status"] == "failed" for l in sung),
         "mean_confidence": round(float(np.mean(confs)), 3) if confs else None,
         "lrc_shift_ms": shift,
